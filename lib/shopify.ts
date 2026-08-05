@@ -40,30 +40,103 @@ async function shopifyFetch(url: string, token: string): Promise<Response> {
   }
 }
 
-// Find a customer's lifetime-earliest order id (across all time, not just the
-// requested window) so we can tell which of their orders was their first.
-// We fetch the customer's orders and compute the minimum created_at ourselves
-// rather than relying on the REST orders endpoint's `order` sort param, which
-// is not honored reliably (it commonly returns newest-first regardless).
-async function fetchEarliestOrderId(
-  customerId: number,
+// Find each customer's lifetime-earliest order id (across all time, not just
+// the requested window) so we can tell which of their orders was their first.
+//
+// This used to be one REST call per customer (orders.json?customer_id=X),
+// which is fine for a week of data but falls over on a wide custom range:
+// a full year can have 300+ repeat customers, and at Shopify's ~2 req/sec
+// REST ceiling that's 3+ minutes of sequential calls — long past Vercel's
+// function timeout, which is what made wide custom ranges freeze.
+//
+// GraphQL lets us batch many customers into a single HTTP request via
+// aliases, using the root `orders` connection filtered by `customer_id:`
+// (not the `customer` field, which needs a `read_customers` scope we don't
+// have) so 300+ customers collapse into 1-2 requests instead of 300+.
+// `first: 5` per customer (not 1) is defensive: Shopify's `sortKey` ordering
+// has been unreliable enough elsewhere in this API that we still take the
+// min by created_at client-side rather than trusting edge 0 is the earliest.
+async function shopifyGraphQL(
+  query: string,
   store: string,
   token: string
-): Promise<number | null> {
-  const url =
-    `https://${store}/admin/api/2024-01/orders.json` +
-    `?status=any&customer_id=${customerId}&limit=250&fields=id,created_at`
-  const res = await shopifyFetch(url, token)
-  if (!res.ok) {
-    const body = await res.text()
-    throw new Error(`Shopify API ${res.status}: ${body}`)
+): Promise<any> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`https://${store}/admin/api/2024-01/graphql.json`, {
+      method: 'POST',
+      headers: {
+        'X-Shopify-Access-Token': token,
+        'Content-Type': 'application/json',
+      },
+      cache: 'no-store',
+      body: JSON.stringify({ query }),
+    })
+    if (res.status === 429 && attempt < 6) {
+      const retryAfter = parseFloat(res.headers.get('Retry-After') ?? '1')
+      await new Promise((r) => setTimeout(r, Math.max(retryAfter, 0.5) * 1000))
+      continue
+    }
+    if (!res.ok) {
+      const body = await res.text()
+      throw new Error(`Shopify GraphQL API ${res.status}: ${body}`)
+    }
+    const json = await res.json()
+    const throttled = json.errors?.some(
+      (e: any) => e.extensions?.code === 'THROTTLED'
+    )
+    if (throttled && attempt < 6) {
+      await new Promise((r) => setTimeout(r, 1000))
+      continue
+    }
+    if (json.errors) {
+      throw new Error(`Shopify GraphQL API error: ${JSON.stringify(json.errors)}`)
+    }
+    return json
   }
-  const json = await res.json()
-  const list: Array<{ id: number; created_at: string }> = json.orders ?? []
-  if (!list.length) return null
-  return list.reduce((earliest, o) =>
-    Date.parse(o.created_at) < Date.parse(earliest.created_at) ? o : earliest
-  ).id
+}
+
+// Conservative batch size — observed ~3 query-cost points per aliased
+// sub-query against a 2000-point budget, so 200/batch (~600 points) leaves
+// plenty of headroom even for customers with unusually long order histories.
+const GRAPHQL_LOOKUP_BATCH_SIZE = 200
+
+async function fetchEarliestOrderIdsBatch(
+  customerIds: number[],
+  store: string,
+  token: string
+): Promise<Map<number, number | null>> {
+  const result = new Map<number, number | null>()
+
+  for (let i = 0; i < customerIds.length; i += GRAPHQL_LOOKUP_BATCH_SIZE) {
+    const chunk = customerIds.slice(i, i + GRAPHQL_LOOKUP_BATCH_SIZE)
+    const alias = (idx: number) => `o${idx}`
+    const query =
+      'query {\n' +
+      chunk
+        .map(
+          (id, idx) =>
+            `${alias(idx)}: orders(first: 5, sortKey: CREATED_AT, query: "customer_id:${id}") { edges { node { legacyResourceId createdAt } } }`
+        )
+        .join('\n') +
+      '\n}'
+
+    const json = await shopifyGraphQL(query, store, token)
+
+    chunk.forEach((id, idx) => {
+      const edges: Array<{ node: { legacyResourceId: string; createdAt: string } }> =
+        json.data?.[alias(idx)]?.edges ?? []
+      if (!edges.length) {
+        result.set(id, null)
+        return
+      }
+      const earliest = edges.reduce((e, cur) =>
+        Date.parse(cur.node.createdAt) < Date.parse(e.node.createdAt) ? cur : e
+      )
+      result.set(id, parseInt(earliest.node.legacyResourceId, 10))
+    })
+  }
+
+  return result
 }
 
 export async function getShopifyMetrics(
@@ -113,20 +186,8 @@ export async function getShopifyMetrics(
       needLookup.add(o.customer.id)
     }
   }
-  const earliestOrderId = new Map<number, number | null>()
   const lookupIds = [...needLookup]
-  // Bound concurrency so we stay near Shopify's ~2 req/sec ceiling; the 429
-  // retry in shopifyFetch is the backstop if we still burst over it.
-  const CONCURRENCY = 2
-  let cursor = 0
-  await Promise.all(
-    Array.from({ length: Math.min(CONCURRENCY, lookupIds.length) }, async () => {
-      while (cursor < lookupIds.length) {
-        const id = lookupIds[cursor++]
-        earliestOrderId.set(id, await fetchEarliestOrderId(id, store, token))
-      }
-    })
-  )
+  const earliestOrderId = await fetchEarliestOrderIdsBatch(lookupIds, store, token)
 
   const map = new Map<string, ShopifyDay>()
   for (const o of orders) {
