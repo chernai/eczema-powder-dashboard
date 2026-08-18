@@ -55,6 +55,8 @@ export async function GET(request: NextRequest) {
         revenue,
         newRevenue: s?.newRevenue ?? 0,
         repeatRevenue: s?.repeatRevenue ?? 0,
+        newPurchases: s?.newPurchases ?? [],
+        repeatPurchases: s?.repeatPurchases ?? [],
         orders: s?.orders ?? 0,
         newOrders: s?.newOrders ?? 0,
         repeatOrders: s?.repeatOrders ?? 0,

@@ -6,11 +6,18 @@ import { useRouter } from 'next/navigation'
 
 const Chart = dynamic(() => import('@/components/Chart'), { ssr: false })
 
+interface Purchase {
+  name: string
+  amount: number
+}
+
 interface DayRow {
   date: string
   revenue: number
   newRevenue: number
   repeatRevenue: number
+  newPurchases: Purchase[]
+  repeatPurchases: Purchase[]
   orders: number
   newOrders: number
   repeatOrders: number

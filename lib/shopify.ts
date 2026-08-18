@@ -1,3 +1,8 @@
+export interface Purchase {
+  name: string
+  amount: number
+}
+
 export interface ShopifyDay {
   date: string
   revenue: number
@@ -6,6 +11,8 @@ export interface ShopifyDay {
   orders: number
   newOrders: number
   repeatOrders: number
+  newPurchases: Purchase[]
+  repeatPurchases: Purchase[]
 }
 
 export interface ShopifyMetrics {
@@ -22,7 +29,21 @@ interface RawOrder {
   id: number
   total_price: string
   created_at: string
-  customer: { id: number; orders_count?: number } | null
+  customer: {
+    id: number
+    orders_count?: number
+    first_name?: string | null
+    last_name?: string | null
+    email?: string | null
+  } | null
+}
+
+function purchaserName(customer: RawOrder['customer']): string {
+  if (!customer) return 'Guest'
+  const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim()
+  if (name) return name
+  if (customer.email) return customer.email.split('@')[0]
+  return 'Guest'
 }
 
 // Shopify REST allows ~2 requests/second; bursting past it returns 429.
@@ -209,15 +230,22 @@ export async function getShopifyMetrics(
 
     const prev =
       map.get(date) ??
-      { date, revenue: 0, newRevenue: 0, repeatRevenue: 0, orders: 0, newOrders: 0, repeatOrders: 0 }
+      {
+        date, revenue: 0, newRevenue: 0, repeatRevenue: 0,
+        orders: 0, newOrders: 0, repeatOrders: 0,
+        newPurchases: [], repeatPurchases: [],
+      }
     prev.revenue += price
     prev.orders += 1
+    const purchase: Purchase = { name: purchaserName(o.customer), amount: parseFloat(price.toFixed(2)) }
     if (isNew) {
       prev.newRevenue += price
       prev.newOrders += 1
+      prev.newPurchases.push(purchase)
     } else {
       prev.repeatRevenue += price
       prev.repeatOrders += 1
+      prev.repeatPurchases.push(purchase)
     }
     map.set(date, prev)
   }
