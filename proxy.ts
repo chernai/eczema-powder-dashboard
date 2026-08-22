@@ -6,6 +6,17 @@ export function proxy(request: NextRequest) {
 
   if (auth === process.env.DASHBOARD_PASSWORD) return NextResponse.next()
 
+  // Machine access to the API: a bearer token separate from the human
+  // dashboard password, for programmatic callers (e.g. Claude Code) that
+  // can't do the cookie-based login flow.
+  if (pathname.startsWith('/api/')) {
+    const authHeader = request.headers.get('authorization')
+    const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null
+    if (bearer && process.env.METRICS_API_KEY && bearer === process.env.METRICS_API_KEY) {
+      return NextResponse.next()
+    }
+  }
+
   const isPublic =
     pathname.startsWith('/login') ||
     pathname.startsWith('/api/login') ||
