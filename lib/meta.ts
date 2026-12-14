@@ -24,7 +24,7 @@ export async function getMetaMetrics(
 
   const timeRange = encodeURIComponent(JSON.stringify({ since: startDate, until: endDate }))
   const url =
-    `https://graph.facebook.com/v19.0/act_${accountId}/insights` +
+    `https://graph.facebook.com/v24.0/act_${accountId}/insights` +
     `?time_range=${timeRange}&time_increment=1&fields=spend,impressions,clicks&access_token=${token}`
 
   const allData: Record<string, string>[] = []
@@ -37,10 +37,13 @@ export async function getMetaMetrics(
 
     if (json.error) {
       const msg = json.error.message as string
-      if (json.error.code === 190) {
+      const code = json.error.code
+      const sub = json.error.error_subcode
+      if (code === 190) {
         throw new Error('META_TOKEN_EXPIRED:' + msg)
       }
-      throw new Error(`Meta API: ${msg}`)
+      const codeStr = `code ${code}${sub ? `/${sub}` : ''}${json.error.type ? `, ${json.error.type}` : ''}`
+      throw new Error(`Meta API: ${msg} (${codeStr}, HTTP ${res.status})`)
     }
 
     allData.push(...(json.data ?? []))

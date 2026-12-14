@@ -92,7 +92,7 @@ function formatTableDate(dateStr: string) {
 
 export default function DashboardPage() {
   const router = useRouter()
-  const [preset, setPreset] = useState<Preset>('30')
+  const [preset, setPreset] = useState<Preset>('7')
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
   const [useCustom, setUseCustom] = useState(false)
@@ -236,14 +236,14 @@ export default function DashboardPage() {
             />
             <SummaryCard
               label="Ad Spend"
-              value={fmt(totalSpend)}
-              sub={`${(metrics?.meta?.total_clicks ?? 0).toLocaleString()} clicks`}
+              value={metrics?.meta ? fmt(totalSpend) : '—'}
+              sub={metrics?.meta ? `${metrics.meta.total_clicks.toLocaleString()} clicks` : 'Meta unavailable'}
               color="text-amber-600"
             />
             <SummaryCard
               label="ROAS"
               value={fmtRoas(roas)}
-              sub="Revenue ÷ Spend"
+              sub={metrics?.meta ? 'Revenue ÷ Spend' : 'Needs Meta spend'}
               color="text-purple-600"
             />
           </div>

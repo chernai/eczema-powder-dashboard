@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
 
   const timeRange = encodeURIComponent(JSON.stringify({ since: date, until: date }))
   const insightsUrl =
-    `https://graph.facebook.com/v19.0/act_${accountId}/insights` +
+    `https://graph.facebook.com/v24.0/act_${accountId}/insights` +
     `?time_range=${timeRange}&time_increment=1&level=ad&fields=ad_id,ad_name,clicks&limit=200&access_token=${token}`
 
   const insightsRes = await fetch(insightsUrl, { cache: 'no-store' })
@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
   const creatives: Creative[] = await Promise.all(
     withClicks.map(async (ad) => {
       const adRes = await fetch(
-        `https://graph.facebook.com/v19.0/${ad.ad_id}?fields=creative{body,image_url,thumbnail_url,object_story_spec}&access_token=${token}`,
+        `https://graph.facebook.com/v24.0/${ad.ad_id}?fields=creative{body,image_url,thumbnail_url,object_story_spec}&access_token=${token}`,
         { cache: 'no-store' }
       )
       const adJson = await adRes.json()
